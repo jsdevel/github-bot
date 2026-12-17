@@ -61,3 +61,24 @@ python3 github-bot.py -h
 ```
 
 Deactivate the virtual environment when finished with `deactivate`.
+
+## Close old pull requests
+
+With a token that has **Pull requests: Read and write** for each target repository,
+run one of these commands. Each makes live changes immediately.
+
+```sh
+python3 github-bot.py --close-prs                     # all repositories from --list-repos
+python3 github-bot.py --close-prs --repo OWNER/REPO   # explicit repository
+```
+
+This includes drafts and recently updated PRs created more than 30 days ago.
+The bot posts the text under `## --close-prs` in [messages.md](messages.md)
+before closing each PR. A failed comment leaves that PR open.
+If closing fails after a comment succeeds, retrying can post the comment again.
+
+The default includes organization and collaborator repositories. Archived
+repositories and those marked read-only are skipped to avoid leaving comments
+where the bot cannot close PRs. Progress and totals go to stderr, and each
+successful closure goes to stdout. A repository error stops work on that
+repository, continues with the next one, and results in exit code 1.

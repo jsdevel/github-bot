@@ -6,6 +6,8 @@ import unittest
 from unittest import mock
 import urllib.parse
 
+import github_api
+
 
 SCRIPT_PATH = pathlib.Path(__file__).resolve().parents[1] / "github-bot.py"
 SPEC = importlib.util.spec_from_file_location("github_bot", SCRIPT_PATH)
@@ -16,22 +18,22 @@ SPEC.loader.exec_module(github_bot)
 class RepositoryAccessTests(unittest.TestCase):
     def test_access_level_uses_highest_permission(self):
         self.assertEqual(
-            github_bot.repository_access(
+            github_api.repository_access(
                 {"permissions": {"admin": True, "push": True, "pull": True}}
             ),
             "admin",
         )
         self.assertEqual(
-            github_bot.repository_access(
+            github_api.repository_access(
                 {"permissions": {"maintain": True, "pull": True}}
             ),
             "write",
         )
         self.assertEqual(
-            github_bot.repository_access({"permissions": {"triage": True}}),
+            github_api.repository_access({"permissions": {"triage": True}}),
             "read",
         )
-        self.assertEqual(github_bot.repository_access({}), "unknown")
+        self.assertEqual(github_api.repository_access({}), "unknown")
 
     def test_lists_all_pages_with_bearer_token(self):
         first_page = [{"full_name": f"owner/repo-{index}"} for index in range(100)]
@@ -40,8 +42,8 @@ class RepositoryAccessTests(unittest.TestCase):
             io.BytesIO(json.dumps(first_page).encode()),
             io.BytesIO(json.dumps(second_page).encode()),
         ]
-        with mock.patch.object(github_bot.urllib.request, "urlopen", side_effect=responses) as open_url:
-            repositories = github_bot.get_repositories("test-token")
+        with mock.patch.object(github_api.urllib.request, "urlopen", side_effect=responses) as open_url:
+            repositories = github_api.get_repositories("test-token")
 
         self.assertEqual(len(repositories), 101)
         first_request = open_url.call_args_list[0].args[0]
@@ -51,6 +53,16 @@ class RepositoryAccessTests(unittest.TestCase):
             urllib.parse.parse_qs(urllib.parse.urlparse(second_request.full_url).query)["page"],
             ["2"],
         )
+
+    def test_request_failure_becomes_cli_error(self):
+        failure = github_api.urllib.error.URLError("offline")
+        with mock.patch.dict("os.environ", GH_TOKEN="test-token"), mock.patch(
+            "urllib.request.urlopen", side_effect=failure
+        ), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                github_bot.main(["--list-repos"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("could not connect to GitHub API: offline", stderr.getvalue())
 
     def test_formats_accessible_repositories(self):
         output = github_bot.format_repositories(
