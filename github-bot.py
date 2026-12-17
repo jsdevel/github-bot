@@ -32,8 +32,15 @@ def status(text):
     print(text, file=sys.stderr, flush=True)
 
 
-def run_close_prs(token, repo):
-    message = load_message("--close-prs")
+def run_repositories(token, repo, command):
+    builds = command == "--run-pr-builds"
+    message = None if builds else load_message(command)
+    if builds:
+        action, metric = "approved", "Builds approved"
+    elif command == "--update-prs":
+        action, metric, process = "commented on", "PRs updated", github_api.update_prs
+    else:
+        action, metric, process = "closed", "PRs closed", github_api.close_old_prs
     if repo is None:
         status("Loading accessible repositories...")
         repositories = github_api.get_repositories(token)
@@ -43,7 +50,7 @@ def run_close_prs(token, repo):
         repositories = [{"full_name": repo}]
 
     total = len(repositories)
-    closed = skipped = failed = 0
+    completed = skipped = failed = 0
     for index, repository in enumerate(repositories, 1):
         name = repository["full_name"]
         label = f"[{index}/{total}] {name}"
@@ -52,19 +59,32 @@ def run_close_prs(token, repo):
             status(f"{label} skipped (archived or read-only)")
             continue
 
-        status(f"{label} scanning open PRs...")
-        before = closed
+        status(f"{label} scanning " + ("pending PR builds..." if builds else "open PRs..."))
+        before = completed
+        errors = False
         try:
-            for number in github_api.close_old_prs(token, name, message):
-                closed += 1
-                print(f"Closed {name}#{number}", flush=True)
+            if builds:
+                for run_id in github_api.pending_pr_builds(token, name):
+                    try:
+                        github_api.approve_build(token, name, run_id)
+                    except github_api.GitHubAPIError as error:
+                        status(f"{label} run {run_id} failed: {error}")
+                        errors = True
+                        continue
+                    completed += 1
+                    print(f"Approved https://github.com/{name}/actions/runs/{run_id}", flush=True)
+            else:
+                for number in process(token, name, message):
+                    completed += 1
+                    print(f"{action.capitalize()} {name}#{number}", flush=True)
         except (github_api.GitHubAPIError, OSError, ValueError) as error:
-            failed += 1
             status(f"{label} failed: {error}")
-            continue
-        status(f"{label} closed {closed - before} PRs")
+            errors = True
+        if errors:
+            failed += 1
+        status(f"{label} {action} {completed - before}")
 
-    status(f"Repositories: {total} | Skipped: {skipped} | Failed: {failed} | PRs closed: {closed}")
+    status(f"Repositories: {total} | Skipped: {skipped} | Failed: {failed} | {metric}: {completed}")
     if failed:
         raise SystemExit(1)
 
@@ -87,14 +107,22 @@ def main(argv=None):
         help="list accessible repositories and show your access level",
     )
     commands.add_argument(
-        "--close-prs", action="store_true",
+        "--close-prs", dest="command", action="store_const", const="--close-prs",
         help="comment on and close open PRs created more than 30 days ago",
     )
-    parser.add_argument("--repo", metavar="OWNER/REPO", help="target for --close-prs (default: all listed repositories)")
+    commands.add_argument(
+        "--run-pr-builds", dest="command", action="store_const", const="--run-pr-builds",
+        help="approve pending GitHub Actions runs for open PRs (executes contributor code)",
+    )
+    commands.add_argument(
+        "--update-prs", dest="command", action="store_const", const="--update-prs",
+        help="comment on failing open PRs with no subsequent author activity or commits",
+    )
+    parser.add_argument("--repo", metavar="OWNER/REPO", help="limit a PR command to one repository")
     args = parser.parse_args(argv)
-    if args.repo is not None and not args.close_prs:
-        parser.error("--repo requires --close-prs")
-    if not (args.list_repos or args.close_prs):
+    if args.repo is not None and (args.list_repos or not args.command):
+        parser.error("--repo requires a PR command")
+    if not (args.list_repos or args.command):
         return
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -105,7 +133,7 @@ def main(argv=None):
         if args.list_repos:
             print(format_repositories(github_api.get_repositories(token)))
         else:
-            run_close_prs(token, args.repo)
+            run_repositories(token, args.repo, args.command)
     except (github_api.GitHubAPIError, OSError, ValueError) as error:
         parser.error(str(error))
 

@@ -30,7 +30,8 @@ def _request(token, path, method="GET", body=None):
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)
+            payload = response.read()
+            return json.loads(payload) if payload.strip() else None
     except urllib.error.HTTPError as error:
         details = error.read().decode("utf-8", errors="replace").strip()
         raise GitHubAPIError(
@@ -40,12 +41,14 @@ def _request(token, path, method="GET", body=None):
         raise GitHubAPIError(f"could not connect to GitHub API: {error.reason}") from error
 
 
-def _list_pages(token, path, **params):
+def _list_pages(token, path, *, key=None, **params):
     items = []
     page = 1
     while True:
         query = urllib.parse.urlencode(dict(params, per_page=PER_PAGE, page=page))
         batch = _request(token, f"{path}?{query}")
+        if key and isinstance(batch, dict):
+            batch = batch.get(key)
         if not isinstance(batch, list):
             raise GitHubAPIError(f"Expected a list from {path}")
         items.extend(batch)
@@ -82,3 +85,104 @@ def repository_access(repository):
     if permissions.get("pull") or permissions.get("triage"):
         return "read"
     return "unknown"
+
+
+def pending_pr_builds(token, repo):
+    base = f"/repos/{repo}"
+    runs = _list_pages(
+        token, f"{base}/actions/runs", key="workflow_runs",
+        event="pull_request", status="action_required",
+    )
+    if not runs:
+        return
+
+    pulls = _list_pages(token, f"{base}/pulls", state="open")
+    heads = {pr["number"]: pr["head"] for pr in pulls}
+    # Fork runs can have an empty pull_requests array.
+    forks = {
+        (head["repo"]["id"], head["ref"], head["sha"])
+        for head in heads.values() if head.get("repo")
+    }
+    for run in runs:
+        if run.get("event") != "pull_request" or run.get("conclusion") != "action_required":
+            continue
+        sha = run.get("head_sha")
+        if not sha:
+            continue
+        if run.get("pull_requests"):
+            if not any(heads.get(pr["number"], {}).get("sha") == sha
+                       for pr in run["pull_requests"]):
+                continue
+        else:
+            source = run.get("head_repository") or {}
+            if (source.get("id"), run.get("head_branch"), sha) not in forks:
+                continue
+        yield run["id"]
+
+
+def approve_build(token, repo, run_id):
+    _request(token, f"/repos/{repo}/actions/runs/{run_id}/approve", "POST")
+
+
+def _failure_time(token, base, pull):
+    sha = pull["head"]["sha"]
+    runs = _list_pages(
+        token, f"{base}/actions/runs", key="workflow_runs",
+        event="pull_request", head_sha=sha,
+    )
+    latest = {}
+    for run in runs:
+        if run["head_sha"] != sha or run["event"] != "pull_request":
+            continue
+        links = run.get("pull_requests")
+        if links and not any(pr["number"] == pull["number"] for pr in links):
+            continue
+        if not links:
+            source = run.get("head_repository") or {}
+            head = pull["head"]
+            if source.get("id") != (head.get("repo") or {}).get("id") or run.get("head_branch") != head.get("ref"):
+                continue
+        workflow = run["workflow_id"]
+        if workflow not in latest or run["run_number"] > latest[workflow]["run_number"]:
+            latest[workflow] = run
+
+    # GitHub returns UTC timestamps in the same ISO 8601 format.
+    return max(
+        (run["updated_at"] for run in latest.values()
+         if run["status"] == "completed" and run["conclusion"] in ("failure", "timed_out")),
+        default=None,
+    )
+
+
+def _has_activity(token, base, pull, since, message):
+    number = pull["number"]
+    author = pull["user"]["id"]
+    for path, timestamp in (
+        (f"issues/{number}/comments", "created_at"),
+        (f"pulls/{number}/comments", "created_at"),
+        (f"pulls/{number}/reviews", "submitted_at"),
+    ):
+        for comment in _list_pages(token, f"{base}/{path}"):
+            if (comment.get(timestamp) or "") < since:
+                continue
+            if (comment.get("user") or {}).get("id") == author:
+                return True
+            if (comment.get("body") or "").strip() == message:
+                return True
+    return False
+
+
+def update_prs(token, repo, message):
+    base = f"/repos/{repo}"
+    for pull in _list_pages(token, f"{base}/pulls", state="open"):
+        failed_at = _failure_time(token, base, pull)
+        if not failed_at or _has_activity(token, base, pull, failed_at, message):
+            continue
+
+        # A new commit or closure may have arrived during the scan.
+        number = pull["number"]
+        current = _request(token, f"{base}/pulls/{number}")
+        if current["state"] != "open" or current["head"]["sha"] != pull["head"]["sha"]:
+            continue
+        _request(token, f"{base}/issues/{number}/comments", "POST", {"body": message})
+        yield number

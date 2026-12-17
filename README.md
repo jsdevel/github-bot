@@ -82,3 +82,41 @@ repositories and those marked read-only are skipped to avoid leaving comments
 where the bot cannot close PRs. Progress and totals go to stderr, and each
 successful closure goes to stdout. A repository error stops work on that
 repository, continues with the next one, and results in exit code 1.
+
+## Approve pending PR builds
+
+**Approval can execute unreviewed contributor code.** Review workflow changes
+and runner access before using this command, especially on self-hosted runners.
+Grant the fine-grained token **Actions: Read and write** and **Pull requests:
+Read-only** for the intended repositories.
+
+```sh
+python3 github-bot.py --run-pr-builds --repo OWNER/REPO
+python3 github-bot.py --run-pr-builds
+```
+
+Without `--repo`, the bot scans all listed repositories except archived and
+read-only ones. It [approves GitHub Actions fork workflows](https://docs.github.com/en/rest/actions/workflow-runs#approve-a-workflow-run-for-a-fork-pull-request)
+marked `action_required` that match an open PR's current head commit.
+It skips unmatched runs, older commits, and deployment approvals. It does
+not rerun failed builds or submit PR reviews. Progress goes to stderr and
+approved run links go to stdout. A failed approval yields exit code 1 after
+the remaining runs and repositories have been processed.
+
+## Remind authors about failing builds
+
+```sh
+python3 github-bot.py --update-prs
+python3 github-bot.py --update-prs --repo OWNER/REPO
+```
+
+This posts the `--update-prs` text from [messages.md](messages.md) across
+the same repositories as `--close-prs`. Grant **Actions: Read** and **Pull
+requests: Read and write**. The command checks GitHub Actions `pull_request`
+runs on each open PR's current commit. It considers the newest run of each
+workflow and uses the latest failure or timeout's update time as the cutoff.
+
+A conversation comment, inline comment, or submitted review by the author
+at or after that cutoff suppresses the reminder. So does an identical
+reminder already posted since that failure. A new failure can trigger a new
+reminder. The command only comments. It never starts builds or merges PRs.

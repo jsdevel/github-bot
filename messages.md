@@ -1,3 +1,7 @@
 ## --close-prs
 
 Closing this because it is older than 30 days.  If you still believe this PR is needed please re-open it.  Thank you for your contributions to this repo!
+
+## --update-prs
+
+Please fix the build.  Please see the build output for help.  I am too busy to respond to requests for help and may not get back to you in a timely manner if additional help is needed.  If you update the PR with additional code I will kick off a new build.  Once the build passes I will merge your PR.  Thank you for your contributions!
