@@ -120,3 +120,17 @@ A conversation comment, inline comment, or submitted review by the author
 at or after that cutoff suppresses the reminder. So does an identical
 reminder already posted since that failure. A new failure can trigger a new
 reminder. The command only comments. It never starts builds or merges PRs.
+
+## Close old issues
+
+Grant the token **Issues: Read and write** on the target repositories.
+
+```sh
+python3 github-bot.py --close-issues
+python3 github-bot.py --close-issues --repo OWNER/REPO
+```
+
+The default scans the same repositories as `--close-prs`. It posts the
+`--close-issues` message from [messages.md](messages.md) before closing each
+open issue created more than 30 days ago, even if recently active. Pull
+requests are excluded. A failed comment leaves the issue open.

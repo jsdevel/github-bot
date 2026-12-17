@@ -62,17 +62,28 @@ def get_repositories(token):
 
 
 def close_old_prs(token, repo, message):
+    return _close_old_items(token, repo, message, "pulls")
+
+
+def close_old_issues(token, repo, message):
+    return _close_old_items(token, repo, message, "issues")
+
+
+def _close_old_items(token, repo, message, resource):
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     base = f"/repos/{repo}"
-    # Collect all pages before closing PRs changes the open list.
-    pulls = _list_pages(token, f"{base}/pulls", state="open")
-    for pull in pulls:
-        created = datetime.fromisoformat(pull["created_at"].replace("Z", "+00:00"))
+    # Collect all pages before closing items changes the open list.
+    items = _list_pages(token, f"{base}/{resource}", state="open")
+    for item in items:
+        # GitHub includes pull requests in the issues endpoint.
+        if resource == "issues" and "pull_request" in item:
+            continue
+        created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
         if created >= cutoff:
             continue
-        number = pull["number"]
+        number = item["number"]
         _request(token, f"{base}/issues/{number}/comments", "POST", {"body": message})
-        _request(token, f"{base}/pulls/{number}", "PATCH", {"state": "closed"})
+        _request(token, f"{base}/{resource}/{number}", "PATCH", {"state": "closed"})
         yield number
 
 

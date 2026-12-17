@@ -35,8 +35,13 @@ def status(text):
 def run_repositories(token, repo, command):
     builds = command == "--run-pr-builds"
     message = None if builds else load_message(command)
+    scan = "open PRs"
     if builds:
+        scan = "pending PR builds"
         action, metric = "approved", "Builds approved"
+    elif command == "--close-issues":
+        scan = "open issues"
+        action, metric, process = "closed", "Issues closed", github_api.close_old_issues
     elif command == "--update-prs":
         action, metric, process = "commented on", "PRs updated", github_api.update_prs
     else:
@@ -59,7 +64,7 @@ def run_repositories(token, repo, command):
             status(f"{label} skipped (archived or read-only)")
             continue
 
-        status(f"{label} scanning " + ("pending PR builds..." if builds else "open PRs..."))
+        status(f"{label} scanning {scan}...")
         before = completed
         errors = False
         try:
@@ -99,12 +104,16 @@ def load_message(command):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Manage GitHub repositories and pull requests.")
+    parser = argparse.ArgumentParser(description="Manage GitHub repositories, issues and pull requests.")
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument(
         "--list-repos",
         action="store_true",
         help="list accessible repositories and show your access level",
+    )
+    commands.add_argument(
+        "--close-issues", dest="command", action="store_const", const="--close-issues",
+        help="comment on and close open issues created more than 30 days ago",
     )
     commands.add_argument(
         "--close-prs", dest="command", action="store_const", const="--close-prs",
@@ -118,10 +127,10 @@ def main(argv=None):
         "--update-prs", dest="command", action="store_const", const="--update-prs",
         help="comment on failing open PRs with no subsequent author activity or commits",
     )
-    parser.add_argument("--repo", metavar="OWNER/REPO", help="limit a PR command to one repository")
+    parser.add_argument("--repo", metavar="OWNER/REPO", help="limit an issue or PR command to one repository")
     args = parser.parse_args(argv)
     if args.repo is not None and (args.list_repos or not args.command):
-        parser.error("--repo requires a PR command")
+        parser.error("--repo requires an issue or PR command")
     if not (args.list_repos or args.command):
         return
 
