@@ -134,3 +134,36 @@ The default scans the same repositories as `--close-prs`. It posts the
 `--close-issues` message from [messages.md](messages.md) before closing each
 open issue created more than 30 days ago, even if recently active. Pull
 requests are excluded. A failed comment leaves the issue open.
+
+## Daily activity reports
+
+Every CLI invocation appends its command, console output, and outcome to
+`logs/YYYY-MM-DD.log` beside the script. Dates follow the machine's local
+time, including when a command runs across midnight. The bot creates the
+directory automatically. Git ignores it. Logs can include private repository
+names and error details, so use a trusted mailbox.
+
+With a local SMTP relay on localhost port 25, set the recipient and run:
+
+```sh
+export GITHUB_BOT_EMAIL="you@example.com"
+python3 github-bot.py --daily
+```
+
+For an external SMTP provider, configure these variables before running
+`--daily`. Supply the password through your secret manager or environment.
+
+```sh
+export GITHUB_BOT_SMTP_HOST="smtp.example.com"
+export GITHUB_BOT_SMTP_PORT=587
+export GITHUB_BOT_SMTP_USER="bot@example.com"
+export GITHUB_BOT_EMAIL_FROM="bot@example.com"
+# Set GITHUB_BOT_SMTP_PASSWORD to the provider's SMTP password.
+```
+
+Remote delivery uses STARTTLS (default port 587). The sender defaults to
+the SMTP username or, without authentication, the recipient. Each invocation
+sends one summary with yesterday's full log attached, or a no-activity notice
+if there is no log. No GitHub token is required. For automatic delivery,
+schedule the command once a day with the same environment and access to the
+same logs directory.

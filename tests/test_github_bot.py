@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import tempfile
 import unittest
 from unittest import mock
 import urllib.parse
@@ -13,6 +14,10 @@ SCRIPT_PATH = pathlib.Path(__file__).resolve().parents[1] / "github-bot.py"
 SPEC = importlib.util.spec_from_file_location("github_bot", SCRIPT_PATH)
 github_bot = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(github_bot)
+
+# Keep mocked CLI runs out of real daily reports.
+_test_logs = tempfile.TemporaryDirectory()
+github_bot.activity.LOG_DIR = pathlib.Path(_test_logs.name)
 
 
 class RepositoryAccessTests(unittest.TestCase):

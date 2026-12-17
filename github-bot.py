@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+import activity
 import github_api
 
 
@@ -104,8 +105,17 @@ def load_message(command):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    with activity.logged_command(argv):
+        run(argv)
+
+
+def run(argv):
     parser = argparse.ArgumentParser(description="Manage GitHub repositories, issues and pull requests.")
     commands = parser.add_mutually_exclusive_group()
+    commands.add_argument(
+        "--daily", action="store_true", help="email yesterday's local activity log and summary",
+    )
     commands.add_argument(
         "--list-repos",
         action="store_true",
@@ -131,6 +141,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.repo is not None and (args.list_repos or not args.command):
         parser.error("--repo requires an issue or PR command")
+    if args.daily:
+        try:
+            day = activity.send_daily()
+        except (OSError, ValueError) as error:
+            parser.error(f"daily email failed: {error}")
+        print(f"Submitted activity report for {day} to SMTP server")
+        return
     if not (args.list_repos or args.command):
         return
 
