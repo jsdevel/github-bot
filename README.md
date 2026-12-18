@@ -121,6 +121,21 @@ at or after that cutoff suppresses the reminder. So does an identical
 reminder already posted since that failure. A new failure can trigger a new
 reminder. The command only comments. It never starts builds or merges PRs.
 
+## Request a PR update
+
+```sh
+python3 github-bot.py --request-rebase
+python3 github-bot.py --request-rebase --repo OWNER/REPO
+```
+
+Grant **Contents: Read** and **Pull requests: Read and write**. The bot
+checks open, non-draft PRs targeting the repository's default branch when
+that branch is `main` or `master`. If the PR is missing commits from that
+branch, the bot posts the [message](messages.md) with `<main>` replaced by
+the branch name. A hidden comment records the PR head commit so repeated
+runs skip that commit. After a new push, the next run reminds the author
+again if the PR is still behind. The command leaves the PR branch unchanged.
+
 ## Close old issues
 
 Grant the token **Issues: Read and write** on the target repositories.

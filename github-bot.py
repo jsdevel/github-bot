@@ -43,6 +43,8 @@ def run_repositories(token, repo, command):
     elif command == "--close-issues":
         scan = "open issues"
         action, metric, process = "closed", "Issues closed", github_api.close_old_issues
+    elif command == "--request-rebase":
+        action, metric, process = "commented on", "Rebases requested", github_api.request_rebase
     elif command == "--update-prs":
         action, metric, process = "commented on", "PRs updated", github_api.update_prs
     else:
@@ -136,6 +138,10 @@ def run(argv):
     commands.add_argument(
         "--update-prs", dest="command", action="store_const", const="--update-prs",
         help="comment on failing open PRs with no subsequent author activity or commits",
+    )
+    commands.add_argument(
+        "--request-rebase", dest="command", action="store_const", const="--request-rebase",
+        help="ask authors of non-draft PRs behind main or master to update their branch",
     )
     parser.add_argument("--repo", metavar="OWNER/REPO", help="limit an issue or PR command to one repository")
     args = parser.parse_args(argv)

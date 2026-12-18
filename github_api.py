@@ -197,3 +197,35 @@ def update_prs(token, repo, message):
             continue
         _request(token, f"{base}/issues/{number}/comments", "POST", {"body": message})
         yield number
+
+
+def request_rebase(token, repo, message):
+    base = f"/repos/{repo}"
+    for pull in _list_pages(token, f"{base}/pulls", state="open"):
+        target = pull["base"]
+        branch = target["ref"]
+        if pull.get("draft") or branch not in ("main", "master"):
+            continue
+        if branch != target["repo"]["default_branch"]:
+            continue
+
+        head = pull["head"]["sha"]
+        comparison = _request(token, f"{base}/compare/{target['sha']}...{head}?per_page=1")
+        if not comparison["behind_by"]:
+            continue
+
+        number = pull["number"]
+        comments = f"{base}/issues/{number}/comments"
+        marker = f"<!-- github-bot:request-rebase:{head} -->"
+        if any(marker in (item.get("body") or "") for item in _list_pages(token, comments)):
+            continue
+        body = message.replace("<main>", branch) + "\n\n" + marker
+
+        # Recheck both commits in case the PR changed during the scan.
+        current = _request(token, f"{base}/pulls/{number}")
+        if current["state"] != "open" or current.get("draft") or current["head"]["sha"] != head:
+            continue
+        if current["base"]["ref"] != branch or current["base"]["sha"] != target["sha"]:
+            continue
+        _request(token, comments, "POST", {"body": body})
+        yield number
