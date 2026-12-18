@@ -4,7 +4,9 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 from datetime import datetime as Timestamp
 from email.message import EmailMessage
+from html import escape
 import os
+import re
 from pathlib import Path
 import shlex
 import smtplib
@@ -91,13 +93,13 @@ def recent_log(start, end):
 def merge_report():
     token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
     if not token:
-        return "PR scan skipped. Set GH_TOKEN or GITHUB_TOKEN."
+        return {}, ["PR scan unavailable. Set GH_TOKEN or GITHUB_TOKEN."]
     errors = (github_api.GitHubAPIError, OSError, ValueError)
     try:
         repos = github_api.get_repositories(token)
     except errors as error:
-        return f"PR scan failed: {error}"
-    results = []
+        return {}, [f"PR scan failed: {error}"]
+    results = {}
     warnings = []
     for repo in repos:
         if repo.get("archived") or github_api.repository_access(repo) == "read":
@@ -105,29 +107,74 @@ def merge_report():
         name = repo["full_name"]
         try:
             for pull in github_api.ready_prs(token, name):
-                results.append(f"{name}#{pull['number']} {pull['title']}\n{pull['html_url']}")
+                results.setdefault(name, []).append(
+                    (f"#{pull['number']}", pull["html_url"], pull["title"]))
         except errors as error:
             warnings.append(f"Scan incomplete for {name}: {error}")
-    if not results:
-        results.append("No matching PRs found.")
-    if warnings:
-        results.extend(["", "Scan warnings", *warnings])
-    return "\n".join(results)
+    return results, warnings
+
+
+def action_report(records):
+    groups = {}
+    warnings = []
+    for _, text in records:
+        item = re.fullmatch(r"(Closed|Commented on) ([\w.-]+/[\w.-]+)#(\d+)", text)
+        run = re.fullmatch(r"Approved https://github.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)", text)
+        if item:
+            action, repo, number = item.groups()
+            # GitHub's issue URLs also resolve PRs in the shared number space.
+            url = f"https://github.com/{repo}/issues/{number}"
+            entry = (f"#{number}", url, action)
+        elif run:
+            repo, number = run.groups()
+            entry = (f"Run {number}", text.removeprefix("Approved "), "Build approved")
+        elif text.startswith("Failed with ") or " failed:" in text:
+            warnings.append(text)
+            continue
+        else:
+            continue
+        groups.setdefault(repo, []).append(entry)
+    return groups, warnings
 
 
 def daily_report(end):
     start = end - timedelta(hours=24)
     records = list(recent_log(start, end))
+    actions, failures = action_report(records)
+    ready, warnings = merge_report()
     message = EmailMessage()
-    message["Subject"] = f"GitHub bot activity for the last 24 hours ending {end:%Y-%m-%d %H:%M %z}"
-    summary = [line for line, text in records if text.startswith(
-        ("Closed ", "Approved ", "Commented on ", "Started ", "Repositories:", "Failed with ")
-    ) or " failed:" in text]
-    body = [f"Activity from {start.astimezone()} to {end}", *summary]
-    if not summary:
-        body.append("No activity recorded." if not records else "No actions recorded.")
-    body.extend(["", "Open PRs ready to merge with passing builds", merge_report()])
-    message.set_content("\n".join(body))
+    status = "Scan incomplete" if warnings else f"{sum(map(len, ready.values()))} ready to merge"
+    message["Subject"] = f"GitHub bot · {end:%Y-%m-%d} · {status}"
+    plain = []
+    html = ['<div style="font:15px/1.5 Arial,sans-serif">']
+    for title, groups, empty in (
+        ("Ready to merge", ready, "No matching PRs found." if not warnings else "No confirmed matches."),
+        ("Actions in the last 24 hours", actions, "No activity recorded." if not records else "No actions recorded."),
+    ):
+        plain.append(title)
+        html.append(f'<h2 style="font-size:18px">{title}</h2>')
+        if not groups:
+            plain.append(empty)
+            html.append(f"<em>{empty}</em>")
+        for repo, entries in sorted(groups.items()):
+            plain.append(repo)
+            html.append(f'<strong>{escape(repo)}</strong><ul style="margin-top:4px">')
+            for label, url, description in entries:
+                plain.append(f"  - {label} {description} ({url})")
+                detail = escape(description)
+                if groups is actions:
+                    detail = f"<em>{detail}</em>"
+                html.append(f'<li><a href="{escape(url)}">{escape(label)}</a> {detail}</li>')
+            html.append("</ul>")
+        plain.append("")
+    if failures or warnings:
+        plain.extend(["Warnings", *failures, *warnings])
+        html.append("<strong>Warnings</strong><ul>")
+        html.extend(f"<li><em>{escape(note)}</em></li>" for note in failures + warnings)
+        html.append("</ul>")
+    html.append("</div>")
+    message.set_content("\n".join(plain))
+    message.add_alternative("\n".join(html), subtype="html")
     if records:
         log = "".join(line + "\n" for line, _ in records)
         message.add_attachment(log, subtype="plain", filename="last-24-hours.log")

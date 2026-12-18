@@ -179,7 +179,7 @@ export GITHUB_BOT_EMAIL_FROM="bot@example.com"
 Remote delivery uses STARTTLS (default port 587). The sender defaults to
 the SMTP username or, without authentication, the recipient.
 
-Each run emails the last 24 hours of local bot actions and command summaries,
+Each run emails the last 24 hours of local bot actions grouped by repository with linked item numbers,
 with a time-filtered log attached when available. Schedule it once a day
 with access to the same logs and environment.
 

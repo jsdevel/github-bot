@@ -47,7 +47,7 @@ class ActivityTests(unittest.TestCase):
         self.clock.now.return_value = datetime(2025, 12, 31, 23)
         with activity.logged_command(["--close-issues"]):
             print("Closed owner/project#1")
-            print("Repositories: 1 | Issues closed: 1")
+            print("Repositories: 2 | Skipped: 1 | Issues closed: 1")
             self.clock.now.return_value = datetime(2026, 1, 1, 0)
             print("today only")
         self.clock.now.return_value = datetime(2026, 1, 1, 1)
@@ -55,7 +55,9 @@ class ActivityTests(unittest.TestCase):
         mail = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
         self.assertEqual(mail["To"], "me@example.com")
         self.assertIn("2026-01-01", mail["Subject"])
-        self.assertIn("Issues closed: 1", mail.get_body().get_content())
+        self.assertIn('href="https://github.com/owner/project/issues/1">#1</a> <em>Closed</em>', mail.get_body().get_content())
+        for kind in ("html", "plain"):
+            self.assertNotIn("Skipped", mail.get_body((kind,)).get_content())
         attachment, = mail.iter_attachments()
         self.assertIn("Closed owner/project#1", attachment.get_content())
         self.assertIn("today only", attachment.get_content())
@@ -76,7 +78,7 @@ class ActivityTests(unittest.TestCase):
         client = smtp.return_value.__enter__.return_value
         client.starttls.assert_called_once()
         client.login.assert_called_once_with("user@example.com", "password")
-        self.assertIn("No activity", client.send_message.call_args.args[0].get_content())
+        self.assertIn("No activity", client.send_message.call_args.args[0].get_body().get_content())
 
     @mock.patch.dict("os.environ", GH_TOKEN="token")
     @mock.patch("github_api._request")
@@ -99,7 +101,7 @@ class ActivityTests(unittest.TestCase):
         ]
         report = activity.daily_report(end)
         body = report.get_body().get_content()
-        self.assertIn("Commented on owner/project#2", body)
+        self.assertIn("#2</a> <em>Commented on</em>", body)
         self.assertNotIn("old#1", report.as_string())
         self.assertEqual(body.count(pull["html_url"]), 1)
         self.assertIn("Scan incomplete for o/other", body)
@@ -117,3 +119,17 @@ class ActivityTests(unittest.TestCase):
                     dict(status="completed" if conclusion else "queued", conclusion=conclusion)]
                 request.side_effect = [{"check_runs": runs}, dict(total_count=int(bool(state)), state=state)]
                 self.assertEqual(activity.github_api._passing_builds("token", "/repos/o/r", "abc"), expected)
+
+    @mock.patch("activity.merge_report")
+    def test_grouped_links_and_escaping(self, scan):
+        scan.return_value = ({"o/r": [
+            ("#1", "https://github.com/o/r/pull/1", "<fix> & test"),
+            ("#2", "https://github.com/o/r/pull/2", "Another change"),
+        ]}, ["Error <details>"])
+        report = activity.daily_report(self.clock.now().astimezone())
+        html = report.get_body().get_content()
+        self.assertEqual(html.count("<strong>o/r</strong>"), 1)
+        self.assertIn('<li><a href="https://github.com/o/r/pull/1">#1</a> &lt;fix&gt; &amp; test</li>', html)
+        self.assertIn("#2</a> Another change", html)
+        self.assertIn("<em>Error &lt;details&gt;</em>", html)
+        self.assertIn("https://github.com/o/r/pull/2", report.get_body(("plain",)).get_content())
