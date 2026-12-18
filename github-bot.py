@@ -116,7 +116,7 @@ def run(argv):
     parser = argparse.ArgumentParser(description="Manage GitHub repositories, issues and pull requests.")
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument(
-        "--daily", action="store_true", help="email yesterday's local activity log and summary",
+        "--daily", action="store_true", help="email actions from the last 24 hours and merge-ready PRs",
     )
     commands.add_argument(
         "--list-repos",

@@ -50,14 +50,15 @@ class ActivityTests(unittest.TestCase):
             print("Repositories: 1 | Issues closed: 1")
             self.clock.now.return_value = datetime(2026, 1, 1, 0)
             print("today only")
+        self.clock.now.return_value = datetime(2026, 1, 1, 1)
         github_bot.main(["--daily"])
         mail = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
         self.assertEqual(mail["To"], "me@example.com")
-        self.assertIn("2025-12-31", mail["Subject"])
+        self.assertIn("2026-01-01", mail["Subject"])
         self.assertIn("Issues closed: 1", mail.get_body().get_content())
         attachment, = mail.iter_attachments()
         self.assertIn("Closed owner/project#1", attachment.get_content())
-        self.assertNotIn("today only", attachment.get_content())
+        self.assertIn("today only", attachment.get_content())
         self.assertIn("Started --daily", (self.logs / "2026-01-01.log").read_text())
 
     @mock.patch("activity.smtplib.SMTP")
@@ -76,3 +77,43 @@ class ActivityTests(unittest.TestCase):
         client.starttls.assert_called_once()
         client.login.assert_called_once_with("user@example.com", "password")
         self.assertIn("No activity", client.send_message.call_args.args[0].get_content())
+
+    @mock.patch.dict("os.environ", GH_TOKEN="token")
+    @mock.patch("github_api._request")
+    def test_ready_links_and_window(self, request):
+        self.logs.mkdir()
+        end = self.clock.now().astimezone()
+        start = (end - activity.timedelta(hours=24)).astimezone()
+        (self.logs / f"{start.date()}.log").write_text(
+            f"{start:%H:%M:%S%z} Closed old#1\n"
+            f"{start:%H:%M}:01{start:%z} Commented on owner/project#2\n")
+        pull = dict(number=3, state="open", mergeable=True, mergeable_state="clean",
+                    head={"sha": "abc"}, title="Fix build", html_url="https://github.com/o/r/pull/3")
+        request.side_effect = [
+            [{"full_name": "o/r"}, {"full_name": "o/other"}],
+            [{"draft": True}, {"number": 4}, {"number": 3}],
+            dict(pull, mergeable_state="blocked"), pull,
+            {"check_runs": [{"status": "completed", "conclusion": "success"}]},
+            {"total_count": 0, "state": "pending"},
+            activity.github_api.GitHubAPIError("unavailable"),
+        ]
+        report = activity.daily_report(end)
+        body = report.get_body().get_content()
+        self.assertIn("Commented on owner/project#2", body)
+        self.assertNotIn("old#1", report.as_string())
+        self.assertEqual(body.count(pull["html_url"]), 1)
+        self.assertIn("Scan incomplete for o/other", body)
+
+    @mock.patch("github_api._request")
+    def test_build_states(self, request):
+        for conclusion, state, expected in [
+            ("success", "failure", False), ("success", "pending", False),
+            ("failure", "success", False), (None, "success", False),
+            ("skipped", None, False), ("neutral", "success", True),
+            ("absent", None, False), ("absent", "success", True),
+        ]:
+            with self.subTest(conclusion=conclusion, state=state):
+                runs = [] if conclusion == "absent" else [
+                    dict(status="completed" if conclusion else "queued", conclusion=conclusion)]
+                request.side_effect = [{"check_runs": runs}, dict(total_count=int(bool(state)), state=state)]
+                self.assertEqual(activity.github_api._passing_builds("token", "/repos/o/r", "abc"), expected)

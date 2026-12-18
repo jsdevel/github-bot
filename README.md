@@ -177,8 +177,17 @@ export GITHUB_BOT_EMAIL_FROM="bot@example.com"
 ```
 
 Remote delivery uses STARTTLS (default port 587). The sender defaults to
-the SMTP username or, without authentication, the recipient. Each invocation
-sends one summary with yesterday's full log attached, or a no-activity notice
-if there is no log. No GitHub token is required. For automatic delivery,
-schedule the command once a day with the same environment and access to the
-same logs directory.
+the SMTP username or, without authentication, the recipient.
+
+Each run emails the last 24 hours of local bot actions and command summaries,
+with a time-filtered log attached when available. Schedule it once a day
+with access to the same logs and environment.
+
+Set `GH_TOKEN` or `GITHUB_TOKEN` in the scheduled job to include current
+PR links. The token needs read access to pull requests, checks and commit
+statuses. The scan follows the bot's repository filters, skipping archived
+and read-only repositories. It includes open, non-draft PRs that GitHub
+reports as mergeable and clean, with at least one successful check or
+commit status on the head commit. Pending or failed checks exclude a PR.
+Skipped and neutral checks alone do not qualify. The email flags missing
+credentials or incomplete scans and still delivers the activity report.

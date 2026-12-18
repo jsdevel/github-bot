@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
+from datetime import datetime as Timestamp
 from email.message import EmailMessage
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import shlex
 import smtplib
 import ssl
 import sys
+
+import github_api
 
 
 LOG_DIR = Path(__file__).resolve().parent / "logs"
@@ -69,25 +72,65 @@ def logged_command(argv):
         record(result)
 
 
-def daily_report(day):
-    path = LOG_DIR / f"{day}.log"
-    try:
-        log = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        log = ""
-    message = EmailMessage()
-    message["Subject"] = f"GitHub bot activity for {day}"
-    if not log.strip():
-        message.set_content(f"No activity recorded for {day}.")
-        return message
+def recent_log(start, end):
+    day = start.astimezone().date()
+    while day <= end.astimezone().date():
+        path = LOG_DIR / f"{day}.log"
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                stamp, _, text = line.partition(" ")
+                try:
+                    when = Timestamp.strptime(f"{day} {stamp}", "%Y-%m-%d %H:%M:%S%z")
+                except ValueError:
+                    continue
+                if start < when <= end and text != "Started --daily":
+                    yield f"{day} {line}", text
+        day += timedelta(days=1)
 
-    lines = [line.partition(" ")[2] for line in log.splitlines()]
-    summary = [line for line in lines if line.startswith(
-        ("Started ", "Repositories:", "Failed with ", "Finished successfully")
-    ) or " failed:" in line]
-    message.set_content(f"GitHub bot activity for {day}\n\n" + "\n".join(summary)
-                        + "\n\nFull activity log attached.")
-    message.add_attachment(log, subtype="plain", filename=path.name)
+
+def merge_report():
+    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
+    if not token:
+        return "PR scan skipped. Set GH_TOKEN or GITHUB_TOKEN."
+    errors = (github_api.GitHubAPIError, OSError, ValueError)
+    try:
+        repos = github_api.get_repositories(token)
+    except errors as error:
+        return f"PR scan failed: {error}"
+    results = []
+    warnings = []
+    for repo in repos:
+        if repo.get("archived") or github_api.repository_access(repo) == "read":
+            continue
+        name = repo["full_name"]
+        try:
+            for pull in github_api.ready_prs(token, name):
+                results.append(f"{name}#{pull['number']} {pull['title']}\n{pull['html_url']}")
+        except errors as error:
+            warnings.append(f"Scan incomplete for {name}: {error}")
+    if not results:
+        results.append("No matching PRs found.")
+    if warnings:
+        results.extend(["", "Scan warnings", *warnings])
+    return "\n".join(results)
+
+
+def daily_report(end):
+    start = end - timedelta(hours=24)
+    records = list(recent_log(start, end))
+    message = EmailMessage()
+    message["Subject"] = f"GitHub bot activity for the last 24 hours ending {end:%Y-%m-%d %H:%M %z}"
+    summary = [line for line, text in records if text.startswith(
+        ("Closed ", "Approved ", "Commented on ", "Started ", "Repositories:", "Failed with ")
+    ) or " failed:" in text]
+    body = [f"Activity from {start.astimezone()} to {end}", *summary]
+    if not summary:
+        body.append("No activity recorded." if not records else "No actions recorded.")
+    body.extend(["", "Open PRs ready to merge with passing builds", merge_report()])
+    message.set_content("\n".join(body))
+    if records:
+        log = "".join(line + "\n" for line, _ in records)
+        message.add_attachment(log, subtype="plain", filename="last-24-hours.log")
     return message
 
 
@@ -102,8 +145,8 @@ def send_daily():
     if bool(user) != bool(password):
         raise ValueError("set both GITHUB_BOT_SMTP_USER and GITHUB_BOT_SMTP_PASSWORD")
 
-    day = datetime.now().date() - timedelta(days=1)
-    message = daily_report(day)
+    end = datetime.now().astimezone()
+    message = daily_report(end)
     message["To"] = recipient
     message["From"] = os.getenv("GITHUB_BOT_EMAIL_FROM") or user or recipient
     with smtplib.SMTP(host, port, timeout=30) as smtp:
@@ -112,4 +155,4 @@ def send_daily():
         if user:
             smtp.login(user, password)
         smtp.send_message(message)
-    return day
+    return end

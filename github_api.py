@@ -229,3 +229,37 @@ def request_rebase(token, repo, message):
             continue
         _request(token, comments, "POST", {"body": body})
         yield number
+
+
+def _passing_builds(token, base, sha):
+    commit = f"{base}/commits/{sha}"
+    runs = _list_pages(token, f"{commit}/check-runs", key="check_runs", filter="latest")
+    passed = False
+    for run in runs:
+        if run["status"] != "completed" or run["conclusion"] not in ("success", "neutral", "skipped"):
+            return False
+        passed |= run["conclusion"] == "success"
+    # GitHub reports pending even when there are no legacy commit statuses.
+    status = _request(token, f"{commit}/status")
+    return status["state"] == "success" if status["total_count"] else passed
+
+
+def ready_prs(token, name):
+    base = f"/repos/{name}"
+    unknown = []
+    for item in _list_pages(token, f"{base}/pulls", state="open"):
+        if item.get("draft"):
+            continue
+        path = f"{base}/pulls/{item['number']}"
+        pull = _request(token, path)
+        if pull.get("mergeable") is None:
+            # GitHub may still be computing mergeability on the first request.
+            pull = _request(token, path)
+        if pull.get("mergeable") is None:
+            unknown.append(str(item["number"]))
+        elif (pull["state"] == "open" and not pull.get("draft") and pull["mergeable"]
+              and pull.get("mergeable_state") == "clean"
+              and _passing_builds(token, base, pull["head"]["sha"])):
+            yield pull
+    if unknown:
+        raise GitHubAPIError("Mergeability unknown for PRs " + ", ".join(unknown))
