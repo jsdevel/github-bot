@@ -170,6 +170,24 @@ uses the opening readiness scan and includes actions through the end of the run.
 If a maintenance command fails, the bot continues, attempts delivery, and exits
 with a failure status. Use `--daily` alone to send only the report.
 
+### Running from root’s crontab
+
+For a daily run at 5 AM, use an absolute path in root’s personal crontab
+(`crontab -e` as root). Replace the example path with your checkout.
+
+```cron
+0 5 * * * /root/github-bot/run-daily.sh
+```
+
+When running as root, the script sources `/root/.bashrc` if readable, then
+the first readable login file from `.bash_profile`, `.bash_login`,
+`.profile` under `/root`. Put GitHub and SMTP exports before any early
+return for non-interactive shells. If the login file also sources `.bashrc`,
+its commands may run twice. Other users keep their existing environment.
+
+The script pulls and executes code from `main` as the cron user. Only use
+root with a trusted branch and a checkout writable exclusively by root.
+
 ## Daily activity reports
 
 Every CLI invocation appends its command, console output, and outcome to

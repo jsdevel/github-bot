@@ -26,3 +26,7 @@
 - Not as favored as Pull Requests.
 - Should accompany action from the community to submit a PR.
 - Close after more than 30 days of inactivity, determined by GitHub's updated_at timestamp.
+
+## Scheduling
+- When run by root from cron, load root's Bash environment from /root before
+  updating the repository or running Python. Preserve non-root behavior.
