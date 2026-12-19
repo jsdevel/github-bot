@@ -61,6 +61,10 @@ def get_repositories(token):
     return _list_pages(token, "/user/repos", affiliation="owner,collaborator,organization_member")
 
 
+def fork_repositories(repositories):
+    return [repo for repo in repositories if repo.get("fork")]
+
+
 def close_old_prs(token, repo, message):
     return _close_old_items(token, repo, message, "pulls")
 

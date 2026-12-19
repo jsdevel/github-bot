@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import smtplib
 import sys
 
 import activity
@@ -112,6 +113,17 @@ def main(argv=None):
         run(argv)
 
 
+def email_report(*args):
+    try:
+        return activity.send_daily(*args)
+    except smtplib.SMTPAuthenticationError as error:
+        print(f"Daily email failed: SMTP authentication failed ({error.smtp_code}). "
+              "Check GITHUB_BOT_SMTP_USER and GITHUB_BOT_SMTP_PASSWORD "
+              "for the account running the bot. Retry with --daily.",
+              file=sys.stderr)
+        raise SystemExit(1) from None
+
+
 def run_daily(token):
     scan = activity.merge_report()
     failed = False
@@ -123,7 +135,7 @@ def run_daily(token):
         except (github_api.GitHubAPIError, OSError, ValueError, SystemExit) as error:
             status(f"{command} failed: {error}")
             failed = True
-    day = activity.send_daily(scan)
+    day = email_report(scan)
     print(f"Submitted activity report for {day} to SMTP server")
     if failed:
         raise SystemExit(1)
@@ -164,17 +176,18 @@ def run(argv):
         help="ask authors of non-draft PRs behind main or master to update their branch",
     )
     parser.add_argument("--repo", metavar="OWNER/REPO", help="limit an issue or PR command to one repository")
+    commands.add_argument("--show-forks", action="store_true", help="list only accessible forks")
     args = parser.parse_args(argv)
     if args.repo is not None and (args.list_repos or not args.command):
         parser.error("--repo requires an issue or PR command")
     if args.daily:
         try:
-            day = activity.send_daily()
+            day = email_report()
         except (OSError, ValueError) as error:
             parser.error(f"daily email failed: {error}")
         print(f"Submitted activity report for {day} to SMTP server")
         return
-    if not (args.list_repos or args.command or args.run_daily):
+    if not (args.list_repos or args.show_forks or args.command or args.run_daily):
         return
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -184,8 +197,11 @@ def run(argv):
     try:
         if args.run_daily:
             run_daily(token)
-        elif args.list_repos:
-            print(format_repositories(github_api.get_repositories(token)))
+        elif args.list_repos or args.show_forks:
+            repositories = github_api.get_repositories(token)
+            if args.show_forks:
+                repositories = github_api.fork_repositories(repositories)
+            print(format_repositories(repositories))
         else:
             run_repositories(token, args.repo, args.command)
     except (github_api.GitHubAPIError, OSError, ValueError) as error:

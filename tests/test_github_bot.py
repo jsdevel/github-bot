@@ -84,6 +84,21 @@ class RepositoryAccessTests(unittest.TestCase):
             "No accessible repositories found.",
         )
 
+    def test_show_forks_lists_only_forks(self):
+        repos = [{"full_name": "owner/project"}, {"full_name": "owner/copy", "fork": True}]
+        with mock.patch.dict("os.environ", GH_TOKEN="test-token"), mock.patch.object(
+            github_api, "get_repositories", return_value=repos
+        ):
+            for command, expected in [("--show-forks", repos[1:]), ("--list-repos", repos)]:
+                with self.subTest(command=command), mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                    github_bot.main([command])
+                    self.assertEqual(output.getvalue().strip(), github_bot.format_repositories(expected))
+
+    def test_show_forks_is_a_separate_command(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            github_bot.main(["--show-forks", "--list-repos"])
+        self.assertEqual(error.exception.code, 2)
+
     def test_list_repos_requires_token(self):
         with mock.patch.dict("os.environ", {}, clear=True):
             with self.assertRaises(SystemExit) as error, mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:

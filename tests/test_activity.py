@@ -1,6 +1,7 @@
 from datetime import datetime
 import io
 from pathlib import Path
+import smtplib
 import tempfile
 import unittest
 from unittest import mock
@@ -26,6 +27,32 @@ class ActivityTests(unittest.TestCase):
         self.clock = clock.start()
         self.addCleanup(clock.stop)
         self.clock.now.return_value = datetime(2026, 1, 1, 1)
+
+    @mock.patch.dict("os.environ", GH_TOKEN="token")
+    @mock.patch("github_api.get_repositories")
+    def test_daily_fork_rotation(self, repositories):
+        forks = [dict(full_name=f"owner/f{i}", fork=True, archived=True) for i in range(6)]
+        repositories.return_value = forks + [dict(full_name="owner/source", archived=True)]
+        scan = activity.merge_report()
+        end = self.clock.now().astimezone()
+        selections = []
+        for day in (end, end + activity.timedelta(days=1)):
+            report = activity.daily_report(day, scan)
+            plain = report.get_body(("plain",)).get_content()
+            html = report.get_body().get_content()
+            self.assertIn("Forks to review", plain)
+            self.assertNotIn("owner/source", plain + html)
+            links = {line.strip()[2:] for line in plain.splitlines() if line.startswith("  - ")}
+            self.assertEqual(len(links), 3)
+            for url in links:
+                self.assertIn(f'href="{url}"', html)
+            selections.append(links)
+        self.assertEqual(set.union(*selections), {f"https://github.com/owner/f{i}" for i in range(6)})
+        repositories.assert_called_once_with("token")
+
+    def test_fewer_than_three_forks(self):
+        for forks in ([], ["owner/a"], ["owner/a", "owner/b"]):
+            self.assertEqual(activity.forks_for_review(forks, self.clock.now().date()), forks)
 
     def test_append_errors_and_redaction(self):
         with self.assertRaises(SystemExit):
@@ -125,7 +152,7 @@ class ActivityTests(unittest.TestCase):
         scan.return_value = ({"o/r": [
             ("#1", "https://github.com/o/r/pull/1", "<fix> & test"),
             ("#2", "https://github.com/o/r/pull/2", "Another change"),
-        ]}, ["Error <details>"])
+        ]}, [], ["Error <details>"])
         report = activity.daily_report(self.clock.now().astimezone())
         html = report.get_body().get_content()
         self.assertEqual(html.count("<strong>o/r</strong>"), 1)
@@ -153,3 +180,20 @@ class ActivityTests(unittest.TestCase):
             mock.call.process("token", None, "--close-issues"),
             mock.call.email(calls.scan.return_value),
         ])
+
+    @mock.patch.dict("os.environ", GH_TOKEN="token")
+    @mock.patch.object(activity, "merge_report")
+    @mock.patch.object(github_bot, "run_repositories")
+    @mock.patch.object(activity, "send_daily")
+    def test_smtp_authentication_failure(self, send, process, scan):
+        send.side_effect = smtplib.SMTPAuthenticationError(535, b"private server response")
+        for command in ("--daily", "--run-daily"):
+            with self.subTest(command=command), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    github_bot.main([command])
+                self.assertEqual(error.exception.code, 1)
+                output = stderr.getvalue()
+                self.assertIn("SMTP authentication failed (535)", output)
+                self.assertIn("Retry with --daily", output)
+                self.assertNotIn("usage:", output)
+                self.assertNotIn("private server response", output)

@@ -49,6 +49,9 @@ classic `repo` scope is broader than this command needs, so prefer a fine-graine
 token when possible. Do not grant write or Actions permissions for the current
 repository-listing functionality.
 
+Use `python3 github-bot.py --show-forks` to list only forks and their access levels.
+`--list-repos` lists all accessible repositories, including forks.
+
 The command reports the highest access level returned by GitHub: `admin`,
 `write` (push or maintain), or `read` (pull or triage). If GitHub omits the
 permission details, the access level is shown as `unknown`.
@@ -68,7 +71,7 @@ With a token that has **Pull requests: Read and write** for each target reposito
 run one of these commands. Each makes live changes immediately.
 
 ```sh
-python3 github-bot.py --close-prs                     # all repositories from --list-repos
+python3 github-bot.py --close-prs                     # all accessible repositories, including forks
 python3 github-bot.py --close-prs --repo OWNER/REPO   # explicit repository
 ```
 
@@ -250,11 +253,22 @@ Each run emails the last 24 hours of local bot actions grouped by repository wit
 with a time-filtered log attached when available. Schedule it once a day
 with access to the same logs and environment.
 
-Set `GH_TOKEN` or `GITHUB_TOKEN` in the scheduled job to include current
-PR links. The token needs read access to pull requests, checks and commit
+Set `GH_TOKEN` or `GITHUB_TOKEN` in the scheduled job to include PR and fork links.
+Both daily commands include **Forks to review** with up to three repository
+links from `--show-forks`. The selection advances three places through the
+alphabetical list each local day and wraps around. Deletion is manual.
+
+For PR links, the token needs read access to pull requests, checks and commit
 statuses. The scan follows the bot's repository filters, skipping archived
 and read-only repositories. It includes open, non-draft PRs that GitHub
 reports as mergeable and clean, with at least one successful check or
 commit status on the head commit. Pending or failed checks exclude a PR.
 Skipped and neutral checks alone do not qualify. The email flags missing
 credentials or incomplete scans and still delivers the activity report.
+
+If SMTP returns 535, check the provider's SMTP credentials in the cron
+account's Bash profile, including any required app password. After updating
+the exports, open a fresh login shell as that account and run
+`cd ~/github-bot && .venv/bin/python github-bot.py --daily` to send a fresh
+report. Check the earlier log entries for maintenance failures. Retrying
+with `--run-daily` repeats live repository operations.

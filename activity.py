@@ -93,12 +93,12 @@ def recent_log(start, end):
 def merge_report():
     token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
     if not token:
-        return {}, ["PR scan unavailable. Set GH_TOKEN or GITHUB_TOKEN."]
+        return {}, None, ["Repository scan unavailable. Set GH_TOKEN or GITHUB_TOKEN."]
     errors = (github_api.GitHubAPIError, OSError, ValueError)
     try:
         repos = github_api.get_repositories(token)
     except errors as error:
-        return {}, [f"PR scan failed: {error}"]
+        return {}, None, [f"Repository scan failed: {error}"]
     results = {}
     warnings = []
     for repo in repos:
@@ -111,7 +111,15 @@ def merge_report():
                     (f"#{pull['number']}", pull["html_url"], pull["title"]))
         except errors as error:
             warnings.append(f"Scan incomplete for {name}: {error}")
-    return results, warnings
+    forks = sorted({repo["full_name"] for repo in github_api.fork_repositories(repos)})
+    return results, forks, warnings
+
+
+def forks_for_review(forks, day):
+    if len(forks) <= 3:
+        return forks
+    start = day.toordinal() * 3 % len(forks)
+    return [forks[(start + offset) % len(forks)] for offset in range(3)]
 
 
 def action_report(records):
@@ -141,7 +149,7 @@ def daily_report(end, scan=None):
     start = end - timedelta(hours=24)
     records = list(recent_log(start, end))
     actions, failures = action_report(records)
-    ready, warnings = merge_report() if scan is None else scan
+    ready, forks, warnings = merge_report() if scan is None else scan
     message = EmailMessage()
     status = "Scan incomplete" if warnings else f"{sum(map(len, ready.values()))} ready to merge"
     message["Subject"] = f"GitHub bot · {end:%Y-%m-%d} · {status}"
@@ -166,6 +174,20 @@ def daily_report(end, scan=None):
                     detail = f"<em>{detail}</em>"
                 html.append(f'<li><a href="{escape(url)}">{escape(label)}</a> {detail}</li>')
             html.append("</ul>")
+        plain.append("")
+    if forks is not None:
+        plain.append("Forks to review")
+        html.append('<h2 style="font-size:18px">Forks to review</h2>')
+        if forks:
+            html.append("<ul>")
+            for name in forks_for_review(forks, end.date()):
+                url = f"https://github.com/{name}"
+                plain.append(f"  - {url}")
+                html.append(f'<li><a href="{escape(url)}">{escape(name)}</a></li>')
+            html.append("</ul>")
+        else:
+            plain.append("No forks found.")
+            html.append("<em>No forks found.</em>")
         plain.append("")
     if failures or warnings:
         plain.extend(["Warnings", *failures, *warnings])

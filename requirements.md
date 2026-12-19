@@ -4,6 +4,13 @@
 - Progress is good.  Stagnation is bad.  Encourage activity that leads to progress.
 - Simplicity is favored over being clever.
 
+## Repository listing
+- List only accessible forks with the standalone `--show-forks` command.
+- Keep all accessible repositories in `--list-repos`, including forks.
+
+- Both daily emails link to up to three distinct forks from `--show-forks` for
+  manual review. Rotate through the list daily. Never delete forks automatically.
+
 ## Leaving Comments
 - They should be short, concise, and to the point.
 - They should invite action by the reader.
@@ -31,3 +38,4 @@
 - Schedule daily maintenance under an unprivileged github-bot account.
 - Load the invoking user's Bash environment from ~/ before running Git or Python.
 - Create or reuse .venv and install requirements.txt there before daily maintenance. Never install into system Python.
+- For both daily commands, report SMTP authentication failures with the status code and retry guidance, omit server response text and CLI usage, and exit 1.
