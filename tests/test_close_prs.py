@@ -41,20 +41,21 @@ class ClosePullRequestsTests(unittest.TestCase):
     @mock.patch("urllib.request.urlopen")
     @mock.patch("github_api.PER_PAGE", 2)
     @mock.patch("github_api.datetime", wraps=datetime)
-    def test_collects_pages_then_comments_and_closes_only_older_prs(self, clock, open_url):
+    def test_collects_pages_then_comments_and_closes_only_inactive_prs(self, clock, open_url):
         clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)
         pulls = [
-            {"number": 1, "created_at": "2026-10-31T23:59:59Z"},
-            {"number": 2, "created_at": "2026-11-01T00:00:00Z"},
-            {"number": 3, "created_at": "2026-11-02T00:00:00Z"},
+            {"number": 1, "updated_at": "2026-10-31T23:59:59Z"},
+            {"number": 2, "updated_at": "2026-11-01T00:00:00Z"},
+            {"number": 3, "created_at": "2026-09-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"},
         ]
         open_url.side_effect = [
-            io.BytesIO(json.dumps(data).encode()) for data in (pulls[:2], pulls[2:], {}, {})
+            io.BytesIO(json.dumps(data).encode()) for data in (pulls[:2], pulls[2:], [],
+                dict(pulls[0], state="open", draft=True), {}, {})
         ]
         with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
             github_bot.main(["--close-prs", "--repo", "owner/project"])
         self.assertEqual(output.getvalue(), "Closed owner/project#1\n")
-        first, second, comment, close = [call.args[0] for call in open_url.call_args_list]
+        first, second, history, detail, comment, close = [call.args[0] for call in open_url.call_args_list]
         self.assertIn("/repos/owner/project/pulls?state=open", first.full_url)
         self.assertIn("&page=2", second.full_url)
         self.assertEqual(comment.get_method(), "POST")
@@ -65,11 +66,30 @@ class ClosePullRequestsTests(unittest.TestCase):
         self.assertEqual(json.loads(close.data), {"state": "closed"})
 
     def test_failed_comment_prevents_close(self):
-        pulls = [{"number": 1, "created_at": "2001-01-01T00:00:00Z"}]
+        pulls = [{"number": 1, "updated_at": "2001-01-01T00:00:00Z"}]
         with mock.patch.object(github_api, "_request", side_effect=[
-            pulls, github_api.GitHubAPIError("comment failed")
+            pulls, [], dict(pulls[0], state="open", draft=True), github_api.GitHubAPIError("comment failed")
         ]) as request:
             with self.assertRaisesRegex(github_api.GitHubAPIError, "comment failed"):
                 list(github_api.close_old_prs("token", "owner/project", "message"))
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 4)
         self.assertEqual(request.call_args.args[2], "POST")
+
+    def test_protect_ready_and_unknown_prs(self):
+        old = dict(number=1, updated_at="2001-01-01T00:00:00Z", state="open",
+                   head={"sha": "abc"}, mergeable=True, mergeable_state="clean")
+        for current in (old, dict(old, mergeable=None), dict(old, mergeable_state="unknown")):
+            with self.subTest(current=current), mock.patch("github_api._request", side_effect=[
+                [old], [], current, {"check_runs": []}, {"total_count": 1, "state": "success"}
+            ]) as request:
+                self.assertEqual(list(github_api.close_old_prs("token", "o/r", "msg")), [])
+                self.assertTrue(all(len(call.args) == 2 for call in request.call_args_list))
+
+    def test_close_blocked_pr_without_repeating_comment(self):
+        old = dict(number=1, updated_at="2001-01-01T00:00:00Z", state="open",
+                   mergeable=True, mergeable_state="blocked")
+        with mock.patch("github_api._request", side_effect=[
+            [old], [{"body": "msg"}], old, {}
+        ]) as request:
+            self.assertEqual(list(github_api.close_old_prs("token", "o/r", "msg")), [1])
+            self.assertEqual(request.call_args.args[2], "PATCH")

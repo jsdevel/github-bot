@@ -72,10 +72,13 @@ python3 github-bot.py --close-prs                     # all repositories from --
 python3 github-bot.py --close-prs --repo OWNER/REPO   # explicit repository
 ```
 
-This includes drafts and recently updated PRs created more than 30 days ago.
+The bot closes PRs, including drafts, only when GitHub’s `updated_at` timestamp
+is more than 30 days old. It leaves merge-ready PRs and PRs with unknown
+mergeability open. Grant read access to checks and commit statuses so the
+bot can apply the same readiness criteria as the daily report.
 The bot posts the text under `## --close-prs` in [messages.md](messages.md)
 before closing each PR. A failed comment leaves that PR open.
-If closing fails after a comment succeeds, retrying can post the comment again.
+If closing fails after the comment succeeds, the comment restarts the 30-day window.
 
 The default includes organization and collaborator repositories. Archived
 repositories and those marked read-only are skipped to avoid leaving comments
@@ -145,10 +148,27 @@ python3 github-bot.py --close-issues
 python3 github-bot.py --close-issues --repo OWNER/REPO
 ```
 
-The default scans the same repositories as `--close-prs`. It posts the
+By default, the bot scans the same repositories as `--close-prs`. It posts the
 `--close-issues` message from [messages.md](messages.md) before closing each
-open issue created more than 30 days ago, even if recently active. Pull
+open issue whose `updated_at` timestamp is more than 30 days old. Pull
 requests are excluded. A failed comment leaves the issue open.
+
+Before closing a PR or issue, the bot checks that it is still open and its
+update timestamp has not changed since the scan. If the latest conversation
+comment already matches the closure message, the bot skips posting it again.
+
+## Daily maintenance
+
+`run-daily.sh` updates the checkout and dependencies, then runs
+`python3 github-bot.py --run-daily`. This makes live changes across repositories,
+including approving workflows that can execute contributor code.
+
+The bot scans for merge-ready PRs first, approves pending builds, and closes
+inactive PRs before reminders can restart their inactivity windows. It then
+posts build and rebase reminders and closes inactive issues last. The email
+uses the opening readiness scan and includes actions through the end of the run.
+If a maintenance command fails, the bot continues, attempts delivery, and exits
+with a failure status. Use `--daily` alone to send only the report.
 
 ## Daily activity reports
 

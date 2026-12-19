@@ -78,12 +78,23 @@ def _close_old_items(token, repo, message, resource):
         # GitHub includes pull requests in the issues endpoint.
         if resource == "issues" and "pull_request" in item:
             continue
-        created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
-        if created >= cutoff:
+        updated = datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00"))
+        if updated >= cutoff:
             continue
         number = item["number"]
-        _request(token, f"{base}/issues/{number}/comments", "POST", {"body": message})
-        _request(token, f"{base}/{resource}/{number}", "PATCH", {"state": "closed"})
+        path = f"{base}/{resource}/{number}"
+        comments = f"{base}/issues/{number}/comments"
+        history = _list_pages(token, comments)
+        current = _request(token, path)
+        if current["state"] != "open" or current["updated_at"] != item["updated_at"]:
+            continue
+        if resource == "pulls" and _merge_ready(token, base, current) is not False:
+            continue
+
+        # A previous comment may have succeeded while the close failed.
+        if not history or (history[-1].get("body") or "").strip() != message:
+            _request(token, comments, "POST", {"body": message})
+        _request(token, path, "PATCH", {"state": "closed"})
         yield number
 
 
@@ -244,6 +255,15 @@ def _passing_builds(token, base, sha):
     return status["state"] == "success" if status["total_count"] else passed
 
 
+def _merge_ready(token, base, pull):
+    if pull["state"] != "open" or pull.get("draft"):
+        return False
+    if pull.get("mergeable") is None or pull.get("mergeable_state") in (None, "unknown"):
+        return None
+    return (pull["mergeable"] and pull["mergeable_state"] == "clean"
+            and _passing_builds(token, base, pull["head"]["sha"]))
+
+
 def ready_prs(token, name):
     base = f"/repos/{name}"
     unknown = []
@@ -252,14 +272,14 @@ def ready_prs(token, name):
             continue
         path = f"{base}/pulls/{item['number']}"
         pull = _request(token, path)
-        if pull.get("mergeable") is None:
+        ready = _merge_ready(token, base, pull)
+        if ready is None:
             # GitHub may still be computing mergeability on the first request.
             pull = _request(token, path)
-        if pull.get("mergeable") is None:
+            ready = _merge_ready(token, base, pull)
+        if ready is None:
             unknown.append(str(item["number"]))
-        elif (pull["state"] == "open" and not pull.get("draft") and pull["mergeable"]
-              and pull.get("mergeable_state") == "clean"
-              and _passing_builds(token, base, pull["head"]["sha"])):
+        elif ready:
             yield pull
     if unknown:
         raise GitHubAPIError("Mergeability unknown for PRs " + ", ".join(unknown))

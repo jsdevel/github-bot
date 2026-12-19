@@ -137,11 +137,11 @@ def action_report(records):
     return groups, warnings
 
 
-def daily_report(end):
+def daily_report(end, scan=None):
     start = end - timedelta(hours=24)
     records = list(recent_log(start, end))
     actions, failures = action_report(records)
-    ready, warnings = merge_report()
+    ready, warnings = merge_report() if scan is None else scan
     message = EmailMessage()
     status = "Scan incomplete" if warnings else f"{sum(map(len, ready.values()))} ready to merge"
     message["Subject"] = f"GitHub bot · {end:%Y-%m-%d} · {status}"
@@ -181,7 +181,7 @@ def daily_report(end):
     return message
 
 
-def send_daily():
+def send_daily(scan=None):
     recipient = os.getenv("GITHUB_BOT_EMAIL", "").strip()
     if not recipient:
         raise ValueError("set GITHUB_BOT_EMAIL to the report recipient")
@@ -193,7 +193,7 @@ def send_daily():
         raise ValueError("set both GITHUB_BOT_SMTP_USER and GITHUB_BOT_SMTP_PASSWORD")
 
     end = datetime.now().astimezone()
-    message = daily_report(end)
+    message = daily_report(end, scan)
     message["To"] = recipient
     message["From"] = os.getenv("GITHUB_BOT_EMAIL_FROM") or user or recipient
     with smtplib.SMTP(host, port, timeout=30) as smtp:

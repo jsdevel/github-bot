@@ -112,9 +112,29 @@ def main(argv=None):
         run(argv)
 
 
+def run_daily(token):
+    scan = activity.merge_report()
+    failed = False
+    # Close inactive PRs before reminders can reset their inactivity window.
+    for command in ("--run-pr-builds", "--close-prs", "--update-prs",
+                    "--request-rebase", "--close-issues"):
+        try:
+            run_repositories(token, None, command)
+        except (github_api.GitHubAPIError, OSError, ValueError, SystemExit) as error:
+            status(f"{command} failed: {error}")
+            failed = True
+    day = activity.send_daily(scan)
+    print(f"Submitted activity report for {day} to SMTP server")
+    if failed:
+        raise SystemExit(1)
+
+
 def run(argv):
     parser = argparse.ArgumentParser(description="Manage GitHub repositories, issues and pull requests.")
     commands = parser.add_mutually_exclusive_group()
+    commands.add_argument(
+        "--run-daily", action="store_true", help="run all maintenance commands and email the report",
+    )
     commands.add_argument(
         "--daily", action="store_true", help="email actions from the last 24 hours and merge-ready PRs",
     )
@@ -125,11 +145,11 @@ def run(argv):
     )
     commands.add_argument(
         "--close-issues", dest="command", action="store_const", const="--close-issues",
-        help="comment on and close open issues created more than 30 days ago",
+        help="comment on and close open issues inactive for more than 30 days",
     )
     commands.add_argument(
         "--close-prs", dest="command", action="store_const", const="--close-prs",
-        help="comment on and close open PRs created more than 30 days ago",
+        help="comment on and close PRs that are not merge-ready and have been inactive for more than 30 days",
     )
     commands.add_argument(
         "--run-pr-builds", dest="command", action="store_const", const="--run-pr-builds",
@@ -154,7 +174,7 @@ def run(argv):
             parser.error(f"daily email failed: {error}")
         print(f"Submitted activity report for {day} to SMTP server")
         return
-    if not (args.list_repos or args.command):
+    if not (args.list_repos or args.command or args.run_daily):
         return
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -162,7 +182,9 @@ def run(argv):
         parser.error("set GH_TOKEN or GITHUB_TOKEN to a GitHub personal access token")
 
     try:
-        if args.list_repos:
+        if args.run_daily:
+            run_daily(token)
+        elif args.list_repos:
             print(format_repositories(github_api.get_repositories(token)))
         else:
             run_repositories(token, args.repo, args.command)

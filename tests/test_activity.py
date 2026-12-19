@@ -133,3 +133,23 @@ class ActivityTests(unittest.TestCase):
         self.assertIn("#2</a> Another change", html)
         self.assertIn("<em>Error &lt;details&gt;</em>", html)
         self.assertIn("https://github.com/o/r/pull/2", report.get_body(("plain",)).get_content())
+
+    @mock.patch.dict("os.environ", GH_TOKEN="token")
+    def test_maintenance_order_and_report_after_failure(self):
+        calls = mock.Mock()
+        calls.process.side_effect = [None, SystemExit(1), None, None, None]
+        with mock.patch.object(activity, "merge_report", calls.scan), \
+             mock.patch.object(github_bot, "run_repositories", calls.process), \
+             mock.patch.object(activity, "send_daily", calls.email), \
+             self.assertRaises(SystemExit) as error:
+            github_bot.main(["--run-daily"])
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(calls.mock_calls, [
+            mock.call.scan(),
+            mock.call.process("token", None, "--run-pr-builds"),
+            mock.call.process("token", None, "--close-prs"),
+            mock.call.process("token", None, "--update-prs"),
+            mock.call.process("token", None, "--request-rebase"),
+            mock.call.process("token", None, "--close-issues"),
+            mock.call.email(calls.scan.return_value),
+        ])

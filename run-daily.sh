@@ -10,10 +10,4 @@ if [[ -x .venv/bin/python ]]; then
 fi
 "$python" -m pip install -r requirements.txt
 
-# Close stale items before approving builds or contacting PR authors.
-# Keep going after individual failures so the report includes them.
-status=0
-for command in --close-prs --close-issues --run-pr-builds --update-prs --request-rebase --daily; do
-    "$python" github-bot.py "$command" || status=1
-done
-exit "$status"
+exec "$python" github-bot.py --run-daily
