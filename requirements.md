@@ -30,3 +30,4 @@
 ## Scheduling
 - When run by root from cron, load root's Bash environment from /root before
   updating the repository or running Python. Preserve non-root behavior.
+- Create or reuse .venv and install requirements.txt there before daily maintenance. Never install into system Python.

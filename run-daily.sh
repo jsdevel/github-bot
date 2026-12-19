@@ -19,9 +19,12 @@ set -euo pipefail
 cd -- "$repo_dir"
 git pull --ff-only origin main
 
-python=python3
-if [[ -x .venv/bin/python ]]; then
-    python=.venv/bin/python
+python=.venv/bin/python
+if [[ ! -x "$python" || ! -x .venv/bin/pip ]]; then
+    if ! python3 -m venv .venv; then
+        echo "Cannot create .venv. On Debian, install python3-venv and retry." >&2
+        exit 1
+    fi
 fi
 "$python" -m pip install -r requirements.txt
 

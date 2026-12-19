@@ -159,7 +159,10 @@ comment already matches the closure message, the bot skips posting it again.
 
 ## Daily maintenance
 
-`run-daily.sh` updates the checkout and dependencies, then runs
+`run-daily.sh` updates the checkout, creates `.venv` if needed, and installs
+`requirements.txt` into that environment on every run. On Debian and Raspberry
+Pi OS, install `python3-venv` once with `sudo apt install python3-venv`.
+The script uses the virtual environment’s Python to run
 `python3 github-bot.py --run-daily`. This makes live changes across repositories,
 including approving workflows that can execute contributor code.
 
