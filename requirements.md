@@ -28,6 +28,6 @@
 - Close after more than 30 days of inactivity, determined by GitHub's updated_at timestamp.
 
 ## Scheduling
-- When run by root from cron, load root's Bash environment from /root before
-  updating the repository or running Python. Preserve non-root behavior.
+- Schedule daily maintenance under an unprivileged github-bot account.
+- Load the invoking user's Bash environment from ~/ before running Git or Python.
 - Create or reuse .venv and install requirements.txt there before daily maintenance. Never install into system Python.

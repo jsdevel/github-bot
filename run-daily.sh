@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 
-# Cron starts a non-interactive shell. Load root's exports before strict mode.
-if (( EUID == 0 )); then
-    export HOME=/root
-    if [[ -r "$HOME/.bashrc" ]]; then
-        source "$HOME/.bashrc"
-    fi
-    for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
-        if [[ -r "$profile" ]]; then
-            source "$profile"
-            break
-        fi
-    done
+# Cron sets HOME for the account that owns the job.
+: "${HOME:?HOME must be set}"
+if [[ -r "$HOME/.bashrc" ]]; then
+    source "$HOME/.bashrc"
 fi
+for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+    if [[ -r "$profile" ]]; then
+        source "$profile"
+        break
+    fi
+done
 
 set -euo pipefail
 cd -- "$repo_dir"

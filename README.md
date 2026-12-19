@@ -173,23 +173,49 @@ uses the opening readiness scan and includes actions through the end of the run.
 If a maintenance command fails, the bot continues, attempts delivery, and exits
 with a failure status. Use `--daily` alone to send only the report.
 
-### Running from root’s crontab
+### Running from the github-bot crontab
 
-For a daily run at 5 AM, use an absolute path in root’s personal crontab
-(`crontab -e` as root). Replace the example path with your checkout.
+On Debian or Raspberry Pi OS, create a dedicated account without sudo access.
+Run these commands as an administrator. You can leave the optional account
+details blank.
 
-```cron
-0 5 * * * /root/github-bot/run-daily.sh
+```sh
+sudo adduser --disabled-password --shell /bin/bash github-bot
+sudo -iu github-bot
 ```
 
-When running as root, the script sources `/root/.bashrc` if readable, then
-the first readable login file from `.bash_profile`, `.bash_login`,
-`.profile` under `/root`. Put GitHub and SMTP exports before any early
-return for non-interactive shells. If the login file also sources `.bashrc`,
-its commands may run twice. Other users keep their existing environment.
+In the new shell, `~/` is the bot's home directory. Create a fresh checkout
+so the bot owns its files and virtual environment.
 
-The script pulls and executes code from `main` as the cron user. Only use
-root with a trusted branch and a checkout writable exclusively by root.
+```sh
+git clone https://github.com/jsdevel/github-bot.git ~/github-bot
+touch ~/.bash_profile
+chmod 600 ~/.bash_profile
+nano ~/.bash_profile
+```
+
+Add the required exports to `~/.bash_profile`, replacing the example values.
+Include any additional SMTP settings from the daily report section below.
+
+```sh
+export GH_TOKEN='your-token'
+export GITHUB_BOT_EMAIL='you@example.com'
+```
+
+The script sources `~/.bashrc` when readable, then the first readable file
+among `~/.bash_profile`, `~/.bash_login`, and `~/.profile`. Keep exports before
+any early return for non-interactive shells. For a private checkout, configure
+non-interactive Git read access separately. The script pulls and runs code
+from `main`, so restrict who can update that branch.
+
+Run `crontab -e` in the bot's shell and add this line for 5 AM daily.
+
+```cron
+0 5 * * * ~/github-bot/run-daily.sh
+```
+
+Run `exit` to return to your administrator account. If migrating an existing
+job, remove its old entry with `sudo crontab -e` to avoid duplicate runs.
 
 ## Daily activity reports
 
